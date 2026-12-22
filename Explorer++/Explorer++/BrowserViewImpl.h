@@ -118,7 +118,7 @@ private:
 	void SetUpLayoutListeners(TabEvents *tabEvents);
 
 	void CreateViews(const ThemeManager *themeManager);
-	void CreateMainRebarAndChildren();
+	void CreateMainRebarAndChildren(const ThemeManager *themeManager);
 	void OnMainRebarHeightChanged();
 	void OnFoldersPaneResizeRequested(int updatedWidth);
 	void OnDisplayWindowResizeRequested(DisplayWindowView::ResizeDimension dimension,

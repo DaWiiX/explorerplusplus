@@ -342,6 +342,9 @@
     <ClCompile Include="AddressBarTest.cpp">
       <Filter>Address Bar\UI</Filter>
     </ClCompile>
+    <ClCompile Include="BreadcrumbBarViewTest.cpp">
+      <Filter>Address Bar\UI</Filter>
+    </ClCompile>
     <ClCompile Include="BrowserTestBase.cpp">
       <Filter>Core</Filter>
     </ClCompile>

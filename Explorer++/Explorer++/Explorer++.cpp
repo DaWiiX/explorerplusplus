@@ -140,7 +140,7 @@ void Explorerplusplus::CreateMainRebarAndChildren(const WindowStorageData &stora
 
 	m_addressBar = std::make_unique<AddressBar>(m_view.GetAddressBarView(), this, m_tabEvents,
 		m_shellBrowserEvents, m_navigationEvents, m_appServices->GetRuntime(),
-		m_appServices->GetIconFetcher());
+		m_appServices->GetIconFetcher(), m_appServices);
 
 	m_bookmarksToolbar =
 		std::make_unique<BookmarksToolbar>(m_view.GetBookmarksToolbarView(), this, m_appServices);

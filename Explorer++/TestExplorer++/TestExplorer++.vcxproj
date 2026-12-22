@@ -215,6 +215,7 @@
     <ClCompile Include="AcceleratorManagerTest.cpp" />
     <ClCompile Include="AcceleratorTestHelper.cpp" />
     <ClCompile Include="AddressBarTest.cpp" />
+    <ClCompile Include="BreadcrumbBarViewTest.cpp" />
     <ClCompile Include="AppControllerFake.cpp" />
     <ClCompile Include="ApplicationDropperTest.cpp" />
     <ClCompile Include="ApplicationTest.cpp" />
