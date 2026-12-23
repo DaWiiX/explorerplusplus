@@ -276,3 +276,25 @@ TEST_F(BreadcrumbBarViewTest, DropHighlightSegment)
 	// The highlighted segment should still be laid out normally.
 	EXPECT_TRUE(m_view->MaybeGetSegmentRectForTesting(1));
 }
+
+TEST_F(BreadcrumbBarViewTest, OverflowChevronSpacingMatchesSegmentSeparator)
+{
+	SetViewSize(250, 30);
+	m_view->SetSegments(CreateSegments({ L"c:", L"folder1", L"folder2", L"folder3", L"folder4" }));
+
+	auto overflowChevronRect = m_view->MaybeGetOverflowChevronRectForTesting();
+	ASSERT_TRUE(overflowChevronRect);
+
+	auto firstVisibleIndex = m_view->GetFirstVisibleSegmentIndex();
+	ASSERT_LT(firstVisibleIndex + 1, m_view->GetSegments().size());
+
+	auto firstVisibleRect = m_view->MaybeGetSegmentRectForTesting(firstVisibleIndex);
+	ASSERT_TRUE(firstVisibleRect);
+	auto nextRect = m_view->MaybeGetSegmentRectForTesting(firstVisibleIndex + 1);
+	ASSERT_TRUE(nextRect);
+
+	// The space between the overflow chevron and the first visible segment should be a single
+	// separator, i.e. the same as the space between two adjacent visible segments.
+	EXPECT_EQ(firstVisibleRect->left - overflowChevronRect->right,
+		nextRect->left - firstVisibleRect->right);
+}

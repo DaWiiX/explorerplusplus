@@ -679,7 +679,7 @@ void BreadcrumbBarView::UpdateLayout()
 		RECT overflowChevronRect = { x, top, x + overflowChevronWidth, bottom };
 		m_overflowChevronRect = overflowChevronRect;
 
-		x = overflowChevronRect.right + m_metrics.separatorWidth;
+		x = overflowChevronRect.right;
 	}
 
 	for (size_t i = m_firstVisibleSegmentIndex; i < m_segments.size(); i++)
