@@ -100,6 +100,13 @@ LRESULT AddressBarView::ContainerSubclass(HWND hwnd, UINT msg, WPARAM wParam, LP
 		UpdateChildLayout();
 		break;
 
+	case WM_DESTROY:
+		// The drop targets have to be revoked while the windows they were registered on still
+		// exist. Child windows are destroyed after this message has been processed, so revoking
+		// here ensures both this window and the combo box are still valid.
+		DisableDropTargets();
+		break;
+
 	case WM_APP_CHECK_FOCUS:
 		if (!IsFocusWithinEditControl())
 		{
@@ -117,6 +124,12 @@ LRESULT AddressBarView::ComboBoxExSubclass(HWND hwnd, UINT msg, WPARAM wParam, L
 	{
 	case WM_DPICHANGED_AFTERPARENT:
 		OnFontOrDpiUpdated();
+		break;
+
+	case WM_DESTROY:
+		// The combo box can be destroyed without the container being destroyed, so the
+		// registration is revoked here as well.
+		m_comboBoxDropTargetRegistration.reset();
 		break;
 	}
 

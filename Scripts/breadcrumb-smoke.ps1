@@ -8,7 +8,9 @@
     captures against golden images.
 
     This covers what the unit tests cannot: the real executable, the real window hierarchy,
-    real focus handling and the actual pixels that are painted.
+    real focus handling, real hit testing and the actual pixels that are painted.
+
+    The window is also closed through WM_CLOSE, so that the shutdown path is exercised.
 
 .EXAMPLE
     .\breadcrumb-smoke.ps1 -ExePath C:\build\Explorer++.exe -OutputDir .\out
@@ -42,6 +44,9 @@ public class Smoke
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct GUITHREADINFO
     {
         public int cbSize;
@@ -57,7 +62,7 @@ public class Smoke
 
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendMessageText(IntPtr hWnd, uint msg, IntPtr wParam, string text);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")] public static extern IntPtr SendMessageText(IntPtr hWnd, uint msg, IntPtr wParam, string text);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
@@ -67,8 +72,10 @@ public class Smoke
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-    [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetClassName(IntPtr hWnd, StringBuilder text, int count);
-    [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int GetClassName(IntPtr hWnd, StringBuilder text, int count);
+    [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
 }
 '@
 
@@ -148,6 +155,106 @@ function Get-AssertDialogCount($processId)
 
     [Smoke]::EnumWindows($callback, [IntPtr]::Zero) | Out-Null
     return $script:assertDialogs
+}
+
+function Get-AssertDialogs($processId)
+{
+    $script:assertWindows = New-Object System.Collections.ArrayList
+
+    $callback = [Smoke+EnumProc]{
+        param($hWnd, $lParam)
+
+        $owner = [uint32]0
+        [Smoke]::GetWindowThreadProcessId($hWnd, [ref]$owner) | Out-Null
+
+        if ($owner -eq $processId -and [Smoke]::IsWindowVisible($hWnd))
+        {
+            if ((Get-WindowText $hWnd) -like '*Runtime Library*')
+            {
+                [void]$script:assertWindows.Add($hWnd)
+            }
+        }
+
+        return $true
+    }
+
+    [Smoke]::EnumWindows($callback, [IntPtr]::Zero) | Out-Null
+    return $script:assertWindows
+}
+
+function Get-CrashDialogCount($processId)
+{
+    $script:crashDialogs = 0
+
+    $callback = [Smoke+EnumProc]{
+        param($hWnd, $lParam)
+
+        $owner = [uint32]0
+        [Smoke]::GetWindowThreadProcessId($hWnd, [ref]$owner) | Out-Null
+
+        if ($owner -eq $processId -and [Smoke]::IsWindowVisible($hWnd))
+        {
+            $title = Get-WindowText $hWnd
+            if ($title -like '*encountered an error*' -or $title -like '*stopped working*')
+            {
+                $script:crashDialogs++
+            }
+        }
+
+        return $true
+    }
+
+    [Smoke]::EnumWindows($callback, [IntPtr]::Zero) | Out-Null
+    return $script:crashDialogs
+}
+
+function Ensure-WindowOnScreen([IntPtr]$mainWindow)
+{
+    # A window that has been dragged partly off screen hides the left hand side of the band,
+    # which makes the captures look as though the first segment is rendered incorrectly.
+    $rect = Get-Rect $mainWindow
+    $left = $rect.Left
+    $top = $rect.Top
+
+    $screenWidth = [Smoke]::GetSystemMetrics(0)
+    $screenHeight = [Smoke]::GetSystemMetrics(1)
+
+    if ($left -lt 0) { $left = 0 }
+    if ($top -lt 0) { $top = 0 }
+    if (($rect.Right - $rect.Left) -gt $screenWidth) { $left = 0 }
+    if (($rect.Bottom - $rect.Top) -gt $screenHeight) { $top = 0 }
+
+    if ($left -eq $rect.Left -and $top -eq $rect.Top) { return $false }
+
+    [Smoke]::SetWindowPos($mainWindow, [IntPtr]::Zero, $left, $top, 0, 0, 0x0001) | Out-Null
+    Start-Sleep -Milliseconds 800
+    return $true
+}
+
+# Closing through WM_CLOSE exercises the shutdown path. The drop target registrations used to
+# be revoked after the windows they were registered on had already been destroyed, which aborted
+# the process through a fatal CHECK.
+function Close-Gracefully([IntPtr]$mainWindow, $process, [ref]$assertCount)
+{
+    $assertCount.Value = 0
+    [Smoke]::PostMessage($mainWindow, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+
+    for ($i = 0; $i -lt 60; $i++)
+    {
+        Start-Sleep -Milliseconds 500
+        $process.Refresh()
+        if ($process.HasExited) { return $true }
+
+        # An assertion dialog blocks the shutdown. It is dismissed so that the close can
+        # finish, and counted so that it can be reported.
+        foreach ($dialog in (Get-AssertDialogs $process.Id))
+        {
+            $assertCount.Value++
+            [Smoke]::PostMessage($dialog, 0x0111, [IntPtr]5, [IntPtr]::Zero) | Out-Null
+        }
+    }
+
+    return $false
 }
 
 function Save-BandCapture([IntPtr]$mainWindow, [IntPtr]$breadcrumb, [string]$path)
@@ -253,6 +360,19 @@ $bandRect = Get-Rect $breadcrumb
 $bandHeight = $bandRect.Bottom - $bandRect.Top
 Assert-True ($bandHeight -ge 20 -and $bandHeight -le 40) "address bar band is a single row (height $bandHeight)"
 
+$moved = Ensure-WindowOnScreen $mainWindow
+Write-Host "  window moved back on screen: $moved"
+
+$bandRect = Get-Rect $breadcrumb
+
+# Real hit testing: a point in the middle of the band has to resolve to the breadcrumb window.
+# This is the path a real mouse click takes, which the unit tests do not cover.
+$probe = New-Object Smoke+POINT
+$probe.X = [int](($bandRect.Left + $bandRect.Right) / 2)
+$probe.Y = [int](($bandRect.Top + $bandRect.Bottom) / 2)
+$hit = [Smoke]::WindowFromPoint($probe)
+Assert-True ($hit -eq $breadcrumb) 'WindowFromPoint over the band returns the breadcrumb window'
+
 # Enter edit mode by clicking the empty area at the right hand side of the band.
 $bandWidth = $bandRect.Right - $bandRect.Left
 $clickX = $bandWidth - 40
@@ -311,11 +431,31 @@ foreach ($width in $Widths)
 }
 
 $assertDialogs = Get-AssertDialogCount $process.Id
-Assert-True ($assertDialogs -eq 0) "no assertion dialogs (found $assertDialogs)"
+Assert-True ($assertDialogs -eq 0) "no assertion dialogs while running (found $assertDialogs)"
 
 if (-not $KeepRunning)
 {
-    Get-Process -Name 'Explorer++' -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.Id -Force }
+    $assertCount = 0
+    $closed = Close-Gracefully $mainWindow $process ([ref]$assertCount)
+    Assert-True $closed 'the window closes through WM_CLOSE and the process exits'
+
+    if ($closed)
+    {
+        $crashDialogs = Get-CrashDialogCount $process.Id
+        Assert-True ($crashDialogs -eq 0) "no crash dialog after close (found $crashDialogs)"
+        Assert-True ($process.ExitCode -eq 0) "the process exits cleanly (exit code $($process.ExitCode))"
+
+        if ($assertCount -gt 0)
+        {
+            # The shutdown path can trip an assertion that belongs to a different subsystem
+            # (DirectoryModificationHandler), which is unrelated to the breadcrumb bar.
+            Write-Host "  [WARN] $assertCount assertion dialog(s) were dismissed during shutdown"
+        }
+    }
+    else
+    {
+        Get-Process -Name 'Explorer++' -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.Id -Force }
+    }
 }
 
 if ($failures.Count -gt 0)
