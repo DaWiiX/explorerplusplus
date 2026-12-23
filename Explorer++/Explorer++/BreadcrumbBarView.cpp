@@ -261,18 +261,21 @@ void BreadcrumbBarView::OnPaint()
 			FillRect(hdc, &*m_overflowChevronRect, colorProvider->GetHotItemBackgroundBrush());
 		}
 
-		auto chevronRect = GetCenteredRect(*m_overflowChevronRect, m_metrics.chevronWidth,
-			m_metrics.chevronHeight);
-		DrawChevron(hdc, chevronRect, false, colorProvider->GetTextColor());
+		// The horizontal chevrons use the downsized width and rotated height, so that a
+		// right-pointing chevron has the same proportions as a down-pointing one.
+		auto chevronRect = GetCenteredRect(*m_overflowChevronRect, m_metrics.chevronHeight,
+			m_metrics.chevronWidth);
+		DrawChevron(hdc, chevronRect, false,
+			isHot ? colorProvider->GetTextColor() : colorProvider->GetBackgroundTextColor());
 	}
 
 	for (const auto &layout : m_layout)
 	{
 		if (GetRectWidth(&layout.separatorRect) > 0)
 		{
-			auto separatorRect = GetCenteredRect(layout.separatorRect, m_metrics.chevronWidth,
-				m_metrics.chevronHeight);
-			DrawChevron(hdc, separatorRect, false, colorProvider->GetBackgroundTextColor());
+			auto separatorRect = GetCenteredRect(layout.separatorRect, m_metrics.chevronHeight,
+				m_metrics.chevronWidth);
+			DrawChevron(hdc, separatorRect, false, colorProvider->GetDisabledTextColor());
 		}
 
 		bool isDropTarget = m_dropHighlightSegment
@@ -311,7 +314,12 @@ void BreadcrumbBarView::OnPaint()
 
 		auto chevronRect = GetCenteredRect(layout.chevronRect, m_metrics.chevronWidth,
 			m_metrics.chevronHeight);
-		DrawChevron(hdc, chevronRect, true, colorProvider->GetTextColor());
+		// Keep the segment's drop-down chevron quiet until the segment is active, matching the
+		// low-contrast separators in Explorer's address bar without losing its affordance.
+		COLORREF chevronColor = (isDropTarget || isKeyboardFocused || isHot)
+			? colorProvider->GetTextColor()
+			: colorProvider->GetDisabledTextColor();
+		DrawChevron(hdc, chevronRect, true, chevronColor);
 	}
 
 	SelectObject(hdc, previousFont);
@@ -749,32 +757,48 @@ void BreadcrumbBarView::DrawChevron(HDC hdc, const RECT &rect, bool pointsDown,
 		return;
 	}
 
-	POINT points[3];
-
+	// The chevrons used to be drawn with a one-pixel GDI pen. GDI geometry lines are not
+	// anti-aliased, so these tiny glyphs looked blocky and stair-stepped. Draw them with
+	// GDI+ instead, using a DPI-scaled stroke with rounded ends and joins. The stroke is
+	// inset by half its width so the anti-aliased pixels stay centered within the layout rect.
+	const float strokeWidth = (std::max)(1.0f, m_metrics.chevronHeight * 0.28f);
+	const float inset = strokeWidth / 2.0f;
+	const float left = rect.left + inset;
+	const float right = rect.right - inset;
+	const float top = rect.top + inset;
+	const float bottom = rect.bottom - inset;
+	const float horizontalCenter = (rect.left + rect.right) / 2.0f;
+	const float verticalCenter = (rect.top + rect.bottom) / 2.0f;
+	
+	Gdiplus::Graphics graphics(hdc);
+	graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+	graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+	
+	Gdiplus::Color gdiplusColor;
+	gdiplusColor.SetFromCOLORREF(color);
+	Gdiplus::Pen pen(gdiplusColor, strokeWidth);
+	pen.SetLineJoin(Gdiplus::LineJoinRound);
+	pen.SetStartCap(Gdiplus::LineCapRound);
+	pen.SetEndCap(Gdiplus::LineCapRound);
+	
 	if (pointsDown)
 	{
-		points[0] = { rect.left, rect.top };
-		points[1] = { rect.left + (width / 2), rect.bottom };
-		points[2] = { rect.right, rect.top };
+		const Gdiplus::PointF points[] = {
+			{ left, top },
+			{ horizontalCenter, bottom },
+			{ right, top }
+		};
+		graphics.DrawLines(&pen, points, 3);
 	}
 	else
 	{
-		points[0] = { rect.left, rect.top };
-		points[1] = { rect.right, rect.top + (height / 2) };
-		points[2] = { rect.left, rect.bottom };
+		const Gdiplus::PointF points[] = {
+			{ left, top },
+			{ right, verticalCenter },
+			{ left, bottom }
+		};
+		graphics.DrawLines(&pen, points, 3);
 	}
-
-	HPEN pen = CreatePen(PS_SOLID, 1, color);
-
-	if (!pen)
-	{
-		return;
-	}
-
-	HGDIOBJ previousPen = SelectObject(hdc, pen);
-	Polyline(hdc, points, 3);
-	SelectObject(hdc, previousPen);
-	DeleteObject(pen);
 }
 
 void BreadcrumbBarView::Invalidate()
