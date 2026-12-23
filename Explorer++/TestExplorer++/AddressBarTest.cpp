@@ -14,6 +14,7 @@
 #include "Tab.h"
 #include "../Helper/DataObjectImpl.h"
 #include "../Helper/DragDropHelper.h"
+#include "../Helper/ShellHelper.h"
 #include <gtest/gtest.h>
 #include <memory>
 
@@ -225,4 +226,28 @@ TEST_F(AddressBarTest, EditModeEnteredAndExited)
 
 	m_addressBarView->ExitEditMode();
 	EXPECT_FALSE(m_addressBarView->IsInEditMode());
+}
+
+TEST_F(AddressBarTest, RootSegmentNameMatchesDesktop)
+{
+	m_browser->AddTab(L"c:\\path\\to\\folder");
+
+	const auto &segments = m_addressBarView->GetSegments();
+	const auto &segmentPidls = m_addressBar->GetSegmentPidlsForTesting();
+
+	ASSERT_FALSE(segments.empty());
+	ASSERT_EQ(segments.size(), segmentPidls.size());
+
+	// The first segment is the root of the shell namespace (the desktop). Both the pidl and
+	// the name have to match what the shell reports for the desktop.
+	unique_pidl_absolute desktopPidl;
+	HRESULT hr = SHGetFolderLocation(nullptr, CSIDL_DESKTOP, nullptr, 0,
+		wil::out_param(desktopPidl));
+	ASSERT_TRUE(SUCCEEDED(hr));
+
+	EXPECT_EQ(segmentPidls[0], PidlAbsolute(desktopPidl.get()));
+
+	auto expectedName = GetDisplayNameWithFallback(desktopPidl.get(), SHGDN_NORMAL);
+	EXPECT_FALSE(segments[0].name.empty());
+	EXPECT_THAT(segments[0].name, StrCaseEq(expectedName));
 }

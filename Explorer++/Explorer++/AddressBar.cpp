@@ -333,15 +333,18 @@ void AddressBar::UpdateSegments(const ShellBrowser *shellBrowser)
 
 	std::reverse(segmentPidls.begin(), segmentPidls.end());
 
-	m_segmentPidls = std::move(segmentPidls);
-	m_segmentNames.clear();
-	m_segmentIconIndices.clear();
-	m_segmentNames.reserve(m_segmentPidls.size());
-	m_segmentIconIndices.reserve(m_segmentPidls.size());
+	// The names and icons are built in local vectors and only assigned to the members once
+	// they are complete. The shell calls below can dispatch messages, which allows a pending
+	// icon coroutine to call UpdateViewSegments() while the members are still being filled in.
+	// Reading a partially filled vector would index past its end.
+	std::vector<std::wstring> segmentNames;
+	std::vector<int> segmentIconIndices;
+	segmentNames.reserve(segmentPidls.size());
+	segmentIconIndices.reserve(segmentPidls.size());
 
-	for (const auto &segmentPidl : m_segmentPidls)
+	for (const auto &segmentPidl : segmentPidls)
 	{
-		m_segmentNames.push_back(GetDisplayNameWithFallback(segmentPidl.Raw(), SHGDN_NORMAL));
+		segmentNames.push_back(GetDisplayNameWithFallback(segmentPidl.Raw(), SHGDN_NORMAL));
 
 		auto cachedIconIndex = m_iconFetcher->MaybeGetCachedIconIndex(segmentPidl.Raw());
 		int iconIndex;
@@ -355,24 +358,33 @@ void AddressBar::UpdateSegments(const ShellBrowser *shellBrowser)
 			iconIndex = m_iconFetcher->GetDefaultIconIndex(segmentPidl.Raw());
 		}
 
-		m_segmentIconIndices.push_back(iconIndex);
+		segmentIconIndices.push_back(iconIndex);
 
 		if (!cachedIconIndex)
 		{
 			RetrieveUpdatedSegmentIcon(m_weakPtrFactory.GetWeakPtr(),
-				m_segmentIconIndices.size() - 1, segmentPidl);
+				segmentIconIndices.size() - 1, segmentPidl);
 		}
 	}
+
+	m_segmentPidls = std::move(segmentPidls);
+	m_segmentNames = std::move(segmentNames);
+	m_segmentIconIndices = std::move(segmentIconIndices);
 
 	UpdateViewSegments();
 }
 
 void AddressBar::UpdateViewSegments()
 {
-	std::vector<BreadcrumbBarView::Segment> segments;
-	segments.reserve(m_segmentPidls.size());
+	// The three vectors are always assigned together, so their sizes match. The count is
+	// taken from the smallest one, so that a mismatch can never read past the end.
+	size_t count = std::min({ m_segmentPidls.size(), m_segmentNames.size(),
+		m_segmentIconIndices.size() });
 
-	for (size_t i = 0; i < m_segmentPidls.size(); i++)
+	std::vector<BreadcrumbBarView::Segment> segments;
+	segments.reserve(count);
+
+	for (size_t i = 0; i < count; i++)
 	{
 		segments.push_back({ m_segmentNames[i], m_segmentIconIndices[i] });
 	}
@@ -401,7 +413,8 @@ concurrencpp::null_result AddressBar::RetrieveUpdatedSegmentIcon(WeakPtr<Address
 		co_return;
 	}
 
-	if (segmentIndex >= weakSelf->m_segmentIconIndices.size())
+	if (segmentIndex >= weakSelf->m_segmentIconIndices.size()
+		|| weakSelf->m_segmentPidls[segmentIndex] != pidl)
 	{
 		co_return;
 	}
