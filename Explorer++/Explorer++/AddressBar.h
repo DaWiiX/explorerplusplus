@@ -26,6 +26,7 @@ class AppServices;
 class BrowserWindow;
 class IconFetcher;
 class NavigationEvents;
+class NavigationRequest;
 class ResourceLoader;
 class Runtime;
 class ShellBrowser;

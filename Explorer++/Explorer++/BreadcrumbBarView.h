@@ -6,6 +6,7 @@
 
 #include "MainFontSetter.h"
 #include "ViewBase.h"
+#include <boost/signals2.hpp>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,6 +50,13 @@ public:
 	BreadcrumbBarView(ViewBase *parent, const Config *config, const ThemeManager *themeManager);
 
 	void SetDelegate(BreadcrumbBarViewDelegate *delegate);
+
+	// Returns the height required to display a single row of segments.
+	int GetRequiredHeight() const;
+
+	// Triggered when the size required by this view changes (e.g. when the font or DPI changes).
+	boost::signals2::connection AddSizeRequirementsChangedObserver(
+		const boost::signals2::signal<void()>::slot_type &observer);
 
 	void SetSegments(std::vector<Segment> segments);
 	const std::vector<Segment> &GetSegments() const;
@@ -130,4 +138,6 @@ private:
 	std::optional<size_t> m_keyboardFocusedSegment;
 	std::optional<size_t> m_dropHighlightSegment;
 	bool m_trackingMouseLeave = false;
+
+	boost::signals2::signal<void()> m_sizeRequirementsChangedSignal;
 };

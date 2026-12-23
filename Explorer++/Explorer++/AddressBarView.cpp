@@ -44,6 +44,12 @@ AddressBarView::AddressBarView(ViewBase *parent, const Config *config,
 	m_breadcrumbBarView = std::make_unique<BreadcrumbBarView>(this, config, themeManager);
 	m_breadcrumbBarView->SetDelegate(this);
 
+	// The height required by the breadcrumb bar depends on its font, which is updated
+	// separately from the font used by the edit control. Notifying here ensures the band
+	// is resized once both views have been updated.
+	m_breadcrumbBarView->AddSizeRequirementsChangedObserver(
+		[this]() { NotifySizeRequirementsChanged(); });
+
 	m_fontSetter.fontUpdatedSignal.AddObserver(
 		std::bind(&AddressBarView::OnFontOrDpiUpdated, this));
 
@@ -181,11 +187,23 @@ HWND AddressBarView::GetHWND() const
 
 int AddressBarView::GetHeight() const
 {
-	RECT rect;
-	auto res = GetWindowRect(GetHWND(), &rect);
-	CHECK(res);
+	// The band needs to be tall enough for both the breadcrumb bar and the edit control, so
+	// that switching between the two views does not cause the band to resize.
+	int breadcrumbHeight = m_breadcrumbBarView ? m_breadcrumbBarView->GetRequiredHeight() : 0;
 
-	return GetRectHeight(&rect);
+	int comboBoxHeight = 0;
+
+	if (m_comboBoxEx)
+	{
+		RECT rect;
+
+		if (GetWindowRect(m_comboBoxEx, &rect))
+		{
+			comboBoxHeight = GetRectHeight(&rect);
+		}
+	}
+
+	return std::max(breadcrumbHeight, comboBoxHeight);
 }
 
 void AddressBarView::EnableDropTargets(DropTargetDelegate *dropTargetDelegate)
@@ -429,7 +447,15 @@ void AddressBarView::UpdateChildLayout()
 
 	if (m_comboBoxEx)
 	{
-		SetWindowPos(m_comboBoxEx, nullptr, 0, 0, width, height,
+		// The height of the combo box is deliberately left unchanged. The height the control
+		// was created with determines the height of its dropdown, so resizing it to the height
+		// of this view would prevent the dropdown from being displayed.
+		RECT comboBoxRect;
+		int comboBoxHeight = GetWindowRect(m_comboBoxEx, &comboBoxRect)
+			? GetRectHeight(&comboBoxRect)
+			: height;
+
+		SetWindowPos(m_comboBoxEx, nullptr, 0, 0, width, comboBoxHeight,
 			SWP_NOZORDER | SWP_NOACTIVATE);
 	}
 

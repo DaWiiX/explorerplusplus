@@ -498,6 +498,42 @@ void BreadcrumbBarView::OnFontOrDpiUpdated()
 {
 	UpdateLayout();
 	Invalidate();
+
+	m_sizeRequirementsChangedSignal();
+}
+
+int BreadcrumbBarView::GetRequiredHeight() const
+{
+	// The required height only depends on the font and DPI, so it is calculated here
+	// directly, rather than being read from the metrics cached by UpdateLayout(). That
+	// ensures a valid value is returned even before the first layout has been performed.
+	auto &dpiCompatibility = DpiCompatibility::GetInstance();
+	UINT dpi = dpiCompatibility.GetDpiForWindow(GetHWND());
+
+	int iconSize = dpiCompatibility.GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+	int verticalPadding = dpiCompatibility.ScaleValue(GetHWND(), 2);
+
+	HDC hdc = GetDC(GetHWND());
+
+	if (!hdc)
+	{
+		return 0;
+	}
+
+	TEXTMETRIC textMetrics = {};
+	HGDIOBJ previousFont = SelectObject(hdc, GetFont());
+	GetTextMetrics(hdc, &textMetrics);
+	SelectObject(hdc, previousFont);
+	ReleaseDC(GetHWND(), hdc);
+
+	return std::max(iconSize, static_cast<int>(textMetrics.tmHeight))
+		+ (verticalPadding * 2);
+}
+
+boost::signals2::connection BreadcrumbBarView::AddSizeRequirementsChangedObserver(
+	const boost::signals2::signal<void()>::slot_type &observer)
+{
+	return m_sizeRequirementsChangedSignal.connect(observer);
 }
 
 HFONT BreadcrumbBarView::GetFont() const
