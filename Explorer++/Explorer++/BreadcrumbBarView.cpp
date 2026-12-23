@@ -38,7 +38,7 @@ BreadcrumbBarView::BreadcrumbBarView(ViewBase *parent, const Config *config,
 HWND BreadcrumbBarView::CreateBreadcrumbBar(ViewBase *parent)
 {
 	HWND hwnd = CreateWindowEx(WS_EX_TOOLWINDOW, L"STATIC", L"",
-		WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0, 0, 0, 0,
+		WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | SS_NOTIFY, 0, 0, 0, 0,
 		parent->GetHWND(), nullptr, GetModuleHandle(nullptr), nullptr);
 	CHECK(hwnd);
 

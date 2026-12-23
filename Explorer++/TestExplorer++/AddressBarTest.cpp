@@ -251,3 +251,23 @@ TEST_F(AddressBarTest, RootSegmentNameMatchesDesktop)
 	EXPECT_FALSE(segments[0].name.empty());
 	EXPECT_THAT(segments[0].name, StrCaseEq(expectedName));
 }
+
+TEST_F(AddressBarTest, BreadcrumbBarAcceptsMouseInput)
+{
+	m_browser->AddTab(L"c:\\path\\to\\folder");
+
+	// The breadcrumb bar is the static child created directly under the address bar container.
+	HWND breadcrumbWindow = FindWindowEx(m_addressBarView->GetHWND(), nullptr, L"STATIC", nullptr);
+	ASSERT_NE(breadcrumbWindow, nullptr);
+
+	// A static control without SS_NOTIFY reports HTTRANSPARENT from WM_NCHITTEST. That makes
+	// real mouse clicks pass through to the window underneath, even though the window is
+	// visible and WindowFromPoint() reports it. The style and the hit test result are checked
+	// here, since window messages injected directly into the window bypass hit testing.
+	LONG_PTR style = GetWindowLongPtr(breadcrumbWindow, GWL_STYLE);
+	EXPECT_NE(style & SS_NOTIFY, 0);
+
+	LPARAM pointParam = MAKELPARAM(40, 13);
+	LRESULT hitTest = SendMessage(breadcrumbWindow, WM_NCHITTEST, 0, pointParam);
+	EXPECT_NE(hitTest, HTTRANSPARENT);
+}

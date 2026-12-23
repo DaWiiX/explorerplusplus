@@ -371,13 +371,17 @@ Start-Sleep -Seconds 2
 
 $bandRect = Get-Rect $breadcrumb
 
-# Real hit testing: a point in the middle of the band has to resolve to the breadcrumb window.
-# This is the path a real mouse click takes, which the unit tests do not cover.
+# Hit test a point in the middle of the band. WindowFromPoint() is deliberately not used as the
+# assertion: it depends on which window is on top, and it also returns a STATIC control that
+# lacks SS_NOTIFY. Such a control answers WM_NCHITTEST with HTTRANSPARENT, so real mouse input
+# passes through to the window underneath even though the control is visible. Send the hit
+# test directly to the breadcrumb window and require that it does not report transparent.
 $probe = New-Object Smoke+POINT
 $probe.X = [int](($bandRect.Left + $bandRect.Right) / 2)
 $probe.Y = [int](($bandRect.Top + $bandRect.Bottom) / 2)
-$hit = [Smoke]::WindowFromPoint($probe)
-Assert-True ($hit -eq $breadcrumb) 'WindowFromPoint over the band returns the breadcrumb window'
+$hitPoint = [IntPtr]((([int]$probe.Y -band 0xFFFF) -shl 16) -bor ([int]$probe.X -band 0xFFFF))
+$hitTest = [Smoke]::SendMessage($breadcrumb, 0x0084, [IntPtr]::Zero, $hitPoint)
+Assert-True ($hitTest.ToInt64() -ne -1) "breadcrumb accepts mouse hit testing (WM_NCHITTEST returned $($hitTest.ToInt64()), not HTTRANSPARENT)"
 
 # Enter edit mode by clicking the empty area at the right hand side of the band.
 $bandWidth = $bandRect.Right - $bandRect.Left
