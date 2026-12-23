@@ -187,7 +187,7 @@ void BrowserViewImpl::CreateViews(const ThemeManager *themeManager)
 {
 	m_mainMenuView = std::make_unique<WindowMenuView>(GetHWND(), m_browser);
 
-	CreateMainRebarAndChildren();
+	CreateMainRebarAndChildren(themeManager);
 
 	m_foldersPaneView = std::make_unique<FoldersPaneView>(this, m_browser, themeManager, m_config,
 		m_resourceLoader);
@@ -205,7 +205,7 @@ void BrowserViewImpl::CreateViews(const ThemeManager *themeManager)
 	m_statusBarView = std::make_unique<StatusBarView>(this, m_config);
 }
 
-void BrowserViewImpl::CreateMainRebarAndChildren()
+void BrowserViewImpl::CreateMainRebarAndChildren(const ThemeManager *themeManager)
 {
 	m_mainRebarView = std::make_unique<MainRebarView>(this);
 	m_connections.push_back(
@@ -213,7 +213,8 @@ void BrowserViewImpl::CreateMainRebarAndChildren()
 
 	m_mainToolbarView =
 		std::make_unique<MainToolbarView>(m_mainRebarView.get(), m_browser, m_config);
-	m_addressBarView = std::make_unique<AddressBarView>(m_mainRebarView.get(), m_config);
+	m_addressBarView =
+		std::make_unique<AddressBarView>(m_mainRebarView.get(), m_config, themeManager);
 	m_bookmarksToolbarView =
 		std::make_unique<BookmarksToolbarView>(m_mainRebarView.get(), m_browser, m_config);
 	m_drivesToolbarView =

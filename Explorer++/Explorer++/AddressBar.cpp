@@ -4,14 +4,24 @@
 
 #include "stdafx.h"
 #include "AddressBar.h"
+#include "AcceleratorManager.h"
+#include "AppServices.h"
+#include "BreadcrumbBarView.h"
 #include "BrowserWindow.h"
 #include "IconFetcher.h"
 #include "NavigationHelper.h"
+#include "PopupMenuView.h"
+#include "ResourceLoader.h"
 #include "RuntimeHelper.h"
 #include "ShellBrowser/NavigationEvents.h"
 #include "ShellBrowser/ShellBrowser.h"
 #include "ShellBrowser/ShellBrowserEvents.h"
 #include "ShellBrowser/ShellBrowserView.h"
+#include "ShellContext.h"
+#include "ShellEnumerator.h"
+#include "ShellIconLoader.h"
+#include "ShellItemFilter.h"
+#include "ShellItemsMenu.h"
 #include "Tab.h"
 #include "TabEvents.h"
 #include "TestHelper.h"
@@ -19,14 +29,19 @@
 #include "../Helper/Helper.h"
 #include "../Helper/ShellHelper.h"
 #include <glog/logging.h>
+#include <algorithm>
 
 AddressBar::AddressBar(AddressBarView *view, BrowserWindow *browser, TabEvents *tabEvents,
 	ShellBrowserEvents *shellBrowserEvents, NavigationEvents *navigationEvents,
-	const Runtime *runtime, IconFetcher *iconFetcher) :
+	const Runtime *runtime, IconFetcher *iconFetcher, AppServices *appServices) :
 	m_view(view),
 	m_browser(browser),
 	m_runtime(runtime),
 	m_iconFetcher(iconFetcher),
+	m_shellContext(appServices->GetShellContext()),
+	m_shellIconLoader(appServices->GetShellIconLoader()),
+	m_resourceLoader(appServices->GetResourceLoader()),
+	m_acceleratorManager(appServices->GetAcceleratorManager()),
 	m_commandTarget(browser->GetCommandTargetManager(), this),
 	m_weakPtrFactory(this)
 {
@@ -37,7 +52,7 @@ void AddressBar::Initialize(TabEvents *tabEvents, ShellBrowserEvents *shellBrows
 	NavigationEvents *navigationEvents)
 {
 	m_view->SetDelegate(this);
-	m_view->EnableDropTarget(this);
+	m_view->EnableDropTargets(this);
 
 	m_connections.push_back(tabEvents->AddSelectedObserver(
 		std::bind_front(&AddressBar::OnTabSelected, this), TabEventScope::ForBrowser(*m_browser)));
@@ -54,6 +69,12 @@ void AddressBar::Initialize(TabEvents *tabEvents, ShellBrowserEvents *shellBrows
 AddressBarView *AddressBar::GetView()
 {
 	return m_view;
+}
+
+const std::vector<PidlAbsolute> &AddressBar::GetSegmentPidlsForTesting() const
+{
+	CHECK(IsInTest());
+	return m_segmentPidls;
 }
 
 bool AddressBar::OnKeyPressed(UINT key)
@@ -107,6 +128,7 @@ void AddressBar::OnEnterPressed()
 	// Note that if the above call to TransformUserEnteredPathToAbsolutePathAndNormalize() fails,
 	// the text won't be reverted. That gives the user the chance to update the text and try again.
 	m_view->RevertText();
+	m_view->ExitEditMode();
 
 	m_browser->OpenItem(*absolutePath,
 		DetermineOpenDisposition(false, IsKeyDown(VK_CONTROL), IsKeyDown(VK_SHIFT)));
@@ -124,6 +146,8 @@ void AddressBar::OnEscapePressed()
 	{
 		FocusActiveTab();
 	}
+
+	m_view->ExitEditMode();
 }
 
 void AddressBar::FocusActiveTab()
@@ -141,6 +165,80 @@ void AddressBar::OnBeginDrag()
 void AddressBar::OnFocused()
 {
 	m_commandTarget.TargetFocused();
+}
+
+void AddressBar::OnBreadcrumbSegmentClicked(size_t segmentIndex, const MouseEvent &event)
+{
+	if (segmentIndex >= m_segmentPidls.size())
+	{
+		return;
+	}
+
+	m_browser->OpenItem(m_segmentPidls[segmentIndex].Raw(),
+		DetermineOpenDisposition(false, event.ctrlKey, event.shiftKey));
+}
+
+void AddressBar::OnBreadcrumbSegmentChevronClicked(size_t segmentIndex, const POINT &ptScreen)
+{
+	if (segmentIndex >= m_segmentPidls.size())
+	{
+		return;
+	}
+
+	const auto &pidl = m_segmentPidls[segmentIndex];
+
+	std::vector<PidlChild> childPidls;
+	HRESULT hr = m_shellContext->GetShellEnumerator()->EnumerateDirectory(pidl.Raw(),
+		ShellItemFilter::ItemType::FoldersOnly, ShellItemFilter::HiddenItemPolicy::Exclude, nullptr,
+		childPidls, std::stop_token());
+
+	if (FAILED(hr) || childPidls.empty())
+	{
+		return;
+	}
+
+	std::vector<PidlAbsolute> pidls;
+	pidls.reserve(childPidls.size());
+
+	for (const auto &childPidl : childPidls)
+	{
+		pidls.push_back(pidl + childPidl);
+	}
+
+	ShowItemsMenu(pidls, ptScreen);
+}
+
+void AddressBar::OnBreadcrumbOverflowChevronClicked(const POINT &ptScreen)
+{
+	size_t firstVisibleSegmentIndex = m_view->GetFirstVisibleSegmentIndex();
+
+	if (firstVisibleSegmentIndex == 0 || firstVisibleSegmentIndex > m_segmentPidls.size())
+	{
+		return;
+	}
+
+	std::vector<PidlAbsolute> pidls(m_segmentPidls.begin(),
+		m_segmentPidls.begin() + static_cast<std::ptrdiff_t>(firstVisibleSegmentIndex));
+
+	if (pidls.empty())
+	{
+		return;
+	}
+
+	ShowItemsMenu(pidls, ptScreen);
+}
+
+void AddressBar::OnBreadcrumbEmptyAreaClicked()
+{
+	m_view->EnterEditMode();
+}
+
+void AddressBar::ShowItemsMenu(const std::vector<PidlAbsolute> &pidls, const POINT &ptScreen)
+{
+	PopupMenuView popupMenu(m_view->GetHWND(), m_browser);
+	ShellItemsMenu menu(&popupMenu, m_acceleratorManager, pidls, m_browser, m_shellIconLoader,
+		m_resourceLoader);
+	popupMenu.Show(ptScreen);
 }
 
 void AddressBar::OnTabSelected(const Tab &tab, const Tab *optPreviousTab)
@@ -189,6 +287,8 @@ void AddressBar::UpdateTextAndIcon(const ShellBrowser *shellBrowser, IconUpdateT
 
 	auto fullPathForDisplay = GetFolderPathForDisplayWithFallback(pidl.Raw());
 	m_view->UpdateTextAndIcon(fullPathForDisplay, iconIndex);
+
+	UpdateSegments(shellBrowser);
 }
 
 concurrencpp::null_result AddressBar::RetrieveUpdatedIcon(WeakPtr<AddressBar> weakSelf,
@@ -215,6 +315,114 @@ concurrencpp::null_result AddressBar::RetrieveUpdatedIcon(WeakPtr<AddressBar> we
 	weakSelf->m_view->UpdateTextAndIcon(std::nullopt, iconInfo->iconIndex);
 }
 
+void AddressBar::UpdateSegments(const ShellBrowser *shellBrowser)
+{
+	const auto &pidl = shellBrowser->GetDirectory();
+
+	// The segments are built by repeatedly removing the last item from the current pidl, until
+	// the root of the namespace is reached. The resulting list is in reverse order, so it needs
+	// to be reversed before being used.
+	std::vector<PidlAbsolute> segmentPidls;
+	auto currentPidl = pidl;
+	segmentPidls.push_back(currentPidl);
+
+	while (currentPidl.RemoveLastItem())
+	{
+		segmentPidls.push_back(currentPidl);
+	}
+
+	std::reverse(segmentPidls.begin(), segmentPidls.end());
+
+	// The names and icons are built in local vectors and only assigned to the members once
+	// they are complete. The shell calls below can dispatch messages, which allows a pending
+	// icon coroutine to call UpdateViewSegments() while the members are still being filled in.
+	// Reading a partially filled vector would index past its end.
+	std::vector<std::wstring> segmentNames;
+	std::vector<int> segmentIconIndices;
+	segmentNames.reserve(segmentPidls.size());
+	segmentIconIndices.reserve(segmentPidls.size());
+
+	for (const auto &segmentPidl : segmentPidls)
+	{
+		segmentNames.push_back(GetDisplayNameWithFallback(segmentPidl.Raw(), SHGDN_NORMAL));
+
+		auto cachedIconIndex = m_iconFetcher->MaybeGetCachedIconIndex(segmentPidl.Raw());
+		int iconIndex;
+
+		if (cachedIconIndex)
+		{
+			iconIndex = *cachedIconIndex;
+		}
+		else
+		{
+			iconIndex = m_iconFetcher->GetDefaultIconIndex(segmentPidl.Raw());
+		}
+
+		segmentIconIndices.push_back(iconIndex);
+
+		if (!cachedIconIndex)
+		{
+			RetrieveUpdatedSegmentIcon(m_weakPtrFactory.GetWeakPtr(),
+				segmentIconIndices.size() - 1, segmentPidl);
+		}
+	}
+
+	m_segmentPidls = std::move(segmentPidls);
+	m_segmentNames = std::move(segmentNames);
+	m_segmentIconIndices = std::move(segmentIconIndices);
+
+	UpdateViewSegments();
+}
+
+void AddressBar::UpdateViewSegments()
+{
+	// The three vectors are always assigned together, so their sizes match. The count is
+	// taken from the smallest one, so that a mismatch can never read past the end.
+	size_t count = std::min({ m_segmentPidls.size(), m_segmentNames.size(),
+		m_segmentIconIndices.size() });
+
+	std::vector<BreadcrumbBarView::Segment> segments;
+	segments.reserve(count);
+
+	for (size_t i = 0; i < count; i++)
+	{
+		segments.push_back({ m_segmentNames[i], m_segmentIconIndices[i] });
+	}
+
+	m_view->UpdateSegments(std::move(segments));
+}
+
+concurrencpp::null_result AddressBar::RetrieveUpdatedSegmentIcon(WeakPtr<AddressBar> weakSelf,
+	size_t segmentIndex, PidlAbsolute pidl)
+{
+	auto *runtime = weakSelf->m_runtime;
+	auto iconFetcher = weakSelf->m_iconFetcher;
+	auto stopToken = weakSelf->m_scopedStopSource->GetToken();
+
+	auto iconInfo = co_await iconFetcher->GetIconIndexAsync(pidl.Raw(), stopToken);
+
+	if (!iconInfo)
+	{
+		co_return;
+	}
+
+	co_await ResumeOnUiThread(runtime);
+
+	if (stopToken.stop_requested() || !weakSelf)
+	{
+		co_return;
+	}
+
+	if (segmentIndex >= weakSelf->m_segmentIconIndices.size()
+		|| weakSelf->m_segmentPidls[segmentIndex] != pidl)
+	{
+		co_return;
+	}
+
+	weakSelf->m_segmentIconIndices[segmentIndex] = iconInfo->iconIndex;
+	weakSelf->UpdateViewSegments();
+}
+
 bool AddressBar::IsCommandEnabled(int command) const
 {
 	UNREFERENCED_PARAMETER(command);
@@ -229,53 +437,136 @@ void AddressBar::ExecuteCommand(int command)
 
 DWORD AddressBar::DragEnter(IDataObject *dataObject, DWORD keyState, POINT pt, DWORD effect)
 {
-	UNREFERENCED_PARAMETER(keyState);
-	UNREFERENCED_PARAMETER(pt);
+	m_dropMode = m_view->IsInEditMode() ? DropMode::Edit : DropMode::Breadcrumb;
 
-	CHECK(std::holds_alternative<std::monostate>(m_droppedData));
-	m_droppedData = MaybeExtractDropData(dataObject);
-	return GetDropEffect(effect);
+	if (m_dropMode == DropMode::Edit)
+	{
+		CHECK(std::holds_alternative<std::monostate>(m_droppedData));
+		m_droppedData = MaybeExtractDropData(dataObject);
+		return GetDropEffectForDroppedData(effect);
+	}
+
+	return ShellDropTargetDelegate<int>::DragEnter(dataObject, keyState, pt, effect);
 }
 
 DWORD AddressBar::DragOver(DWORD keyState, POINT pt, DWORD effect)
 {
-	UNREFERENCED_PARAMETER(keyState);
-	UNREFERENCED_PARAMETER(pt);
+	if (m_dropMode == DropMode::Edit)
+	{
+		return GetDropEffectForDroppedData(effect);
+	}
 
-	return GetDropEffect(effect);
+	return ShellDropTargetDelegate<int>::DragOver(keyState, pt, effect);
 }
 
 void AddressBar::DragLeave()
 {
 	m_droppedData = {};
+
+	if (m_dropMode == DropMode::Breadcrumb)
+	{
+		ShellDropTargetDelegate<int>::DragLeave();
+	}
+
+	m_dropMode = DropMode::None;
 }
 
 DWORD AddressBar::Drop(IDataObject *dataObject, DWORD keyState, POINT pt, DWORD effect)
 {
-	UNREFERENCED_PARAMETER(dataObject);
-	UNREFERENCED_PARAMETER(keyState);
-	UNREFERENCED_PARAMETER(pt);
-
-	auto dropEffect = GetDropEffect(effect);
-	auto droppedData = std::exchange(m_droppedData, DroppedData{});
-
-	if (dropEffect == DROPEFFECT_NONE)
+	if (m_dropMode == DropMode::None)
 	{
-		return DROPEFFECT_NONE;
+		m_dropMode = m_view->IsInEditMode() ? DropMode::Edit : DropMode::Breadcrumb;
 	}
 
-	if (const auto *pidl = std::get_if<PidlAbsolute>(&droppedData))
+	if (m_dropMode == DropMode::Edit)
 	{
-		m_browser->OpenItem(pidl->Raw());
+		auto dropEffect = GetDropEffectForDroppedData(effect);
+		auto droppedData = std::exchange(m_droppedData, DroppedData{});
+		m_dropMode = DropMode::None;
+
+		if (dropEffect == DROPEFFECT_NONE)
+		{
+			return DROPEFFECT_NONE;
+		}
+
+		if (const auto *pidl = std::get_if<PidlAbsolute>(&droppedData))
+		{
+			m_browser->OpenItem(pidl->Raw());
+		}
+		else if (const auto *text = std::get_if<std::wstring>(&droppedData))
+		{
+			m_view->SetUserText(*text);
+			m_view->Focus();
+			m_view->SelectAllText();
+		}
+
+		return dropEffect;
 	}
-	else if (const auto *text = std::get_if<std::wstring>(&droppedData))
-	{
-		m_view->SetUserText(*text);
-		m_view->Focus();
-		m_view->SelectAllText();
-	}
+
+	auto dropEffect = ShellDropTargetDelegate<int>::Drop(dataObject, keyState, pt, effect);
+	m_dropMode = DropMode::None;
 
 	return dropEffect;
+}
+
+int AddressBar::GetDropTargetItem(const POINT &pt)
+{
+	if (m_view->IsInEditMode())
+	{
+		return NO_DROP_TARGET;
+	}
+
+	auto segmentIndex = m_view->MaybeGetSegmentIndexAtPoint(pt);
+
+	if (!segmentIndex || *segmentIndex >= m_segmentPidls.size())
+	{
+		return NO_DROP_TARGET;
+	}
+
+	return static_cast<int>(*segmentIndex);
+}
+
+PidlAbsolute AddressBar::GetPidlForTargetItem(int targetItem)
+{
+	if (targetItem == NO_DROP_TARGET
+		|| static_cast<size_t>(targetItem) >= m_segmentPidls.size())
+	{
+		return nullptr;
+	}
+
+	return m_segmentPidls[static_cast<size_t>(targetItem)];
+}
+
+IUnknown *AddressBar::GetSiteForTargetItem(const PidlAbsolute &targetItemPidl)
+{
+	UNREFERENCED_PARAMETER(targetItemPidl);
+
+	return nullptr;
+}
+
+bool AddressBar::IsTargetSourceOfDrop(int targetItem)
+{
+	UNREFERENCED_PARAMETER(targetItem);
+
+	return false;
+}
+
+void AddressBar::UpdateUiForDrop(int targetItem, const POINT &pt)
+{
+	UNREFERENCED_PARAMETER(pt);
+
+	if (targetItem == NO_DROP_TARGET)
+	{
+		m_view->SetDropHighlightSegment(std::nullopt);
+		return;
+	}
+
+	m_view->SetDropHighlightSegment(static_cast<size_t>(targetItem));
+}
+
+void AddressBar::ResetDropUiState()
+{
+	m_view->SetDropHighlightSegment(std::nullopt);
 }
 
 AddressBar::DroppedData AddressBar::MaybeExtractDropData(IDataObject *dataObject)
@@ -316,7 +607,7 @@ HRESULT AddressBar::MaybeExtractFirstPidlFromDataObject(IDataObject *dataObject,
 	return S_OK;
 }
 
-DWORD AddressBar::GetDropEffect(DWORD allowedEffects) const
+DWORD AddressBar::GetDropEffectForDroppedData(DWORD allowedEffects) const
 {
 	if (std::holds_alternative<std::monostate>(m_droppedData))
 	{

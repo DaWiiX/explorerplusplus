@@ -1160,6 +1160,7 @@
     <ClCompile Include="AboutDialog.cpp" />
     <ClCompile Include="AcceleratorManager.cpp" />
     <ClCompile Include="AddressBarView.cpp" />
+    <ClCompile Include="BreadcrumbBarView.cpp" />
     <ClCompile Include="App.cpp" />
     <ClCompile Include="AppServices.cpp" />
     <ClCompile Include="BaseDialog.cpp" />
@@ -1525,6 +1526,8 @@
     <ClInclude Include="AcceleratorMappings.h" />
     <ClInclude Include="AddressBarViewDelegate.h" />
     <ClInclude Include="AddressBarView.h" />
+    <ClInclude Include="BreadcrumbBarView.h" />
+    <ClInclude Include="BreadcrumbBarViewDelegate.h" />
     <ClInclude Include="App.h" />
     <ClInclude Include="AppController.h" />
     <ClInclude Include="AppInfo.h" />

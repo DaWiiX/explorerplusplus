@@ -19,6 +19,27 @@ The **Address Bar** serves 3 general purposes:
    :ref:`Go <toolbars/address:Go button>` button, **jump to that
    address**.
 
+Breadcrumb bar
+~~~~~~~~~~~~~~
+
+By default, the **Address Bar** displays the current location as a
+series of segments (a *breadcrumb bar*). Each segment represents a
+folder within the current path and can be clicked to navigate to
+that folder. The chevron next to a segment displays a list of the
+folders contained within that segment.
+
+If the **Address Bar** is too narrow to display every segment, the
+leading segments are hidden behind a single chevron at the left of
+the bar; clicking that chevron displays the hidden segments.
+
+Items can be dragged and dropped onto a segment to copy or move them
+into the corresponding folder.
+
+Clicking an empty area of the **Address Bar** (or pressing :kbd:`Alt`
++ :kbd:`D` / :kbd:`Ctrl` + :kbd:`L`) switches the **Address Bar** into
+edit mode, where an address can be entered (see below). Pressing
+:kbd:`Esc` switches back to the breadcrumb bar.
+
 Folder icon
 ~~~~~~~~~~~
 

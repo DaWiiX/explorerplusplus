@@ -613,6 +613,9 @@
     <ClCompile Include="AddressBarView.cpp">
       <Filter>Address Bar\UI\Views</Filter>
     </ClCompile>
+    <ClCompile Include="BreadcrumbBarView.cpp">
+      <Filter>Address Bar\UI\Views</Filter>
+    </ClCompile>
     <ClCompile Include="StatusBarView.cpp">
       <Filter>Core\UI\Views</Filter>
     </ClCompile>
@@ -1675,6 +1678,12 @@
       <Filter>Address Bar\UI\Views</Filter>
     </ClInclude>
     <ClInclude Include="AddressBarViewDelegate.h">
+      <Filter>Address Bar\UI\Views</Filter>
+    </ClInclude>
+    <ClInclude Include="BreadcrumbBarView.h">
+      <Filter>Address Bar\UI\Views</Filter>
+    </ClInclude>
+    <ClInclude Include="BreadcrumbBarViewDelegate.h">
       <Filter>Address Bar\UI\Views</Filter>
     </ClInclude>
     <ClInclude Include="StatusBarView.h">

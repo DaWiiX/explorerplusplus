@@ -4,6 +4,12 @@ Explorer++ Version History
 Version 1.5.0
 -------------
 New features:
+- The address bar now displays the current path as a
+  breadcrumb bar. Each segment can be clicked to navigate
+  to that location and the chevron next to a segment shows
+  the folders it contains. Clicking an empty area of the
+  address bar (or pressing Alt+D/Ctrl+L) switches to the
+  edit control, which behaves as before.
 - Dark mode is now available (on Windows 10+) and can be enabled
   via Tools > Options > Appearance > Theme.
 - The background context menu has been updated and the menu items

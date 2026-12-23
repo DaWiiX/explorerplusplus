@@ -7,12 +7,14 @@
 #include "AddressBarView.h"
 #include "BrowserTestBase.h"
 #include "BrowserWindowFake.h"
+#include "MouseEvent.h"
 #include "PidlTestHelper.h"
 #include "ShellBrowser/ShellBrowser.h"
 #include "ShellBrowser/ShellNavigationController.h"
 #include "Tab.h"
 #include "../Helper/DataObjectImpl.h"
 #include "../Helper/DragDropHelper.h"
+#include "../Helper/ShellHelper.h"
 #include <gtest/gtest.h>
 #include <memory>
 
@@ -23,9 +25,11 @@ class AddressBarTest : public BrowserTestBase
 protected:
 	AddressBarTest() :
 		m_browser(AddBrowser()),
-		m_addressBarView(std::make_unique<AddressBarView>(m_browser->GetView(), &m_config)),
+		m_addressBarView(std::make_unique<AddressBarView>(m_browser->GetView(), &m_config,
+			&m_themeManager)),
 		m_addressBar(std::make_unique<AddressBar>(m_addressBarView.get(), m_browser, &m_tabEvents,
-			&m_shellBrowserEvents, &m_navigationEvents, &m_runtime, &m_iconFetcher))
+			&m_shellBrowserEvents, &m_navigationEvents, &m_runtime, &m_iconFetcher,
+			&m_appServices))
 	{
 	}
 
@@ -128,6 +132,9 @@ TEST_F(AddressBarTest, DropShellItem)
 {
 	m_browser->AddTab(L"c:\\");
 
+	// Dropping onto the edit control (i.e. while in edit mode) will open the dropped item.
+	m_addressBarView->EnterEditMode();
+
 	wil::com_ptr_nothrow<IDataObject> dataObject;
 	auto droppedPidl = CreateSimplePidlForTest(L"d:\\drop-folder", nullptr, ShellItemType::Folder);
 	ASSERT_HRESULT_SUCCEEDED(CreateDataObjectForShellTransfer({ droppedPidl }, &dataObject));
@@ -146,6 +153,8 @@ TEST_F(AddressBarTest, DropText)
 {
 	m_browser->AddTab(L"c:\\");
 
+	m_addressBarView->EnterEditMode();
+
 	auto dataObject = winrt::make<DataObjectImpl>();
 	std::wstring droppedText = L"e:\\path\\to\\folder";
 	ASSERT_HRESULT_SUCCEEDED(SetTextOnDataObject(dataObject.get(), droppedText));
@@ -163,4 +172,102 @@ TEST_F(AddressBarTest, DropText)
 	EXPECT_EQ(m_addressBarView->GetSelection(),
 		AddressBarView::TextSelection(0, static_cast<DWORD>(droppedText.size())));
 	EXPECT_TRUE(m_addressBarView->IsTextModified());
+}
+
+TEST_F(AddressBarTest, SegmentsUpdatedAfterNavigation)
+{
+	auto *tab = m_browser->AddTab(L"c:\\");
+
+	std::wstring path = L"c:\\path\\to\\folder";
+	NavigateTab(tab, path);
+
+	const auto &segments = m_addressBarView->GetSegments();
+	const auto &segmentPidls = m_addressBar->GetSegmentPidlsForTesting();
+
+	ASSERT_FALSE(segments.empty());
+	EXPECT_EQ(segments.size(), segmentPidls.size());
+	EXPECT_EQ(segmentPidls.back(), tab->GetShellBrowser()->GetDirectory());
+}
+
+TEST_F(AddressBarTest, SegmentClickNavigates)
+{
+	m_browser->AddTab(L"c:\\path\\to\\folder");
+
+	const auto &segmentPidls = m_addressBar->GetSegmentPidlsForTesting();
+	ASSERT_GT(segmentPidls.size(), 1u);
+
+	size_t targetIndex = segmentPidls.size() - 2;
+	auto targetPidl = segmentPidls[targetIndex];
+
+	auto *delegate = m_addressBarView->GetDelegateForTesting();
+	delegate->OnBreadcrumbSegmentClicked(targetIndex, MouseEvent({ 0, 0 }, false, false));
+
+	EXPECT_EQ(m_browser->GetActiveShellBrowser()->GetDirectory(), targetPidl);
+}
+
+TEST_F(AddressBarTest, EmptyAreaClickEntersEditMode)
+{
+	m_browser->AddTab(L"c:\\");
+
+	EXPECT_FALSE(m_addressBarView->IsInEditMode());
+
+	auto *delegate = m_addressBarView->GetDelegateForTesting();
+	delegate->OnBreadcrumbEmptyAreaClicked();
+
+	EXPECT_TRUE(m_addressBarView->IsInEditMode());
+}
+
+TEST_F(AddressBarTest, EditModeEnteredAndExited)
+{
+	m_browser->AddTab(L"c:\\");
+
+	m_addressBarView->EnterEditMode();
+	EXPECT_TRUE(m_addressBarView->IsInEditMode());
+
+	m_addressBarView->ExitEditMode();
+	EXPECT_FALSE(m_addressBarView->IsInEditMode());
+}
+
+TEST_F(AddressBarTest, RootSegmentNameMatchesDesktop)
+{
+	m_browser->AddTab(L"c:\\path\\to\\folder");
+
+	const auto &segments = m_addressBarView->GetSegments();
+	const auto &segmentPidls = m_addressBar->GetSegmentPidlsForTesting();
+
+	ASSERT_FALSE(segments.empty());
+	ASSERT_EQ(segments.size(), segmentPidls.size());
+
+	// The first segment is the root of the shell namespace (the desktop). Both the pidl and
+	// the name have to match what the shell reports for the desktop.
+	unique_pidl_absolute desktopPidl;
+	HRESULT hr = SHGetFolderLocation(nullptr, CSIDL_DESKTOP, nullptr, 0,
+		wil::out_param(desktopPidl));
+	ASSERT_TRUE(SUCCEEDED(hr));
+
+	EXPECT_EQ(segmentPidls[0], PidlAbsolute(desktopPidl.get()));
+
+	auto expectedName = GetDisplayNameWithFallback(desktopPidl.get(), SHGDN_NORMAL);
+	EXPECT_FALSE(segments[0].name.empty());
+	EXPECT_THAT(segments[0].name, StrCaseEq(expectedName));
+}
+
+TEST_F(AddressBarTest, BreadcrumbBarAcceptsMouseInput)
+{
+	m_browser->AddTab(L"c:\\path\\to\\folder");
+
+	// The breadcrumb bar is the static child created directly under the address bar container.
+	HWND breadcrumbWindow = FindWindowEx(m_addressBarView->GetHWND(), nullptr, L"STATIC", nullptr);
+	ASSERT_NE(breadcrumbWindow, nullptr);
+
+	// A static control without SS_NOTIFY reports HTTRANSPARENT from WM_NCHITTEST. That makes
+	// real mouse clicks pass through to the window underneath, even though the window is
+	// visible and WindowFromPoint() reports it. The style and the hit test result are checked
+	// here, since window messages injected directly into the window bypass hit testing.
+	LONG_PTR style = GetWindowLongPtr(breadcrumbWindow, GWL_STYLE);
+	EXPECT_NE(style & SS_NOTIFY, 0);
+
+	LPARAM pointParam = MAKELPARAM(40, 13);
+	LRESULT hitTest = SendMessage(breadcrumbWindow, WM_NCHITTEST, 0, pointParam);
+	EXPECT_NE(hitTest, HTTRANSPARENT);
 }
