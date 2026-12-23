@@ -363,6 +363,12 @@ Assert-True ($bandHeight -ge 20 -and $bandHeight -le 40) "address bar band is a 
 $moved = Ensure-WindowOnScreen $mainWindow
 Write-Host "  window moved back on screen: $moved"
 
+# A previous run leaves the window at the narrowest width that was captured, which fills the
+# band with segments and leaves nothing empty to click. Widen it before testing the click.
+$startRect = Get-Rect $mainWindow
+[Smoke]::SetWindowPos($mainWindow, [IntPtr]::Zero, $startRect.Left, $startRect.Top, $Widths[0], $startRect.Bottom - $startRect.Top, 0x0004) | Out-Null
+Start-Sleep -Seconds 2
+
 $bandRect = Get-Rect $breadcrumb
 
 # Real hit testing: a point in the middle of the band has to resolve to the breadcrumb window.
